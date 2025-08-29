@@ -1,0 +1,429 @@
+'use client';
+
+import { useState, useMemo, useCallback } from 'react';
+import {
+  SidebarProvider,
+  Sidebar,
+  SidebarHeader,
+  SidebarContent,
+  SidebarInset,
+  SidebarTrigger,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarSeparator,
+} from '@/components/ui/sidebar';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui/tabs';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/hooks/use-toast';
+import {
+  Upload,
+  Filter,
+  Sigma,
+  Plus,
+  X,
+  Sparkles,
+  Download,
+  FileJson,
+  FileText,
+  Table,
+  BarChart2,
+  ExternalLink,
+} from 'lucide-react';
+import { DataLensLogo } from '@/components/icons';
+import { parseData, exportData } from '@/lib/data-utils';
+import { DataTable } from './data-table';
+import { DataChart } from './data-chart';
+import { suggestAggregationRules } from '@/ai/flows/suggest-aggregation-rules';
+
+type Row = Record<string, any>;
+type DataSet = Row[];
+type Filter = { id: string; column: string; operator: string; value: any };
+type Aggregation = { id:string; metricColumn: string; method: 'SUM' | 'AVERAGE' | 'COUNT' };
+
+const aggregationMethods = ['SUM', 'AVERAGE', 'COUNT'] as const;
+const filterOperators = ['=', '!=', '>', '<', '>=', '<='] as const;
+
+export function Dashboard() {
+  const [rawData, setRawData] = useState<DataSet>([]);
+  const [columns, setColumns] = useState<{ name: string; type: 'string' | 'number' }[]>([]);
+  
+  const [filters, setFilters] = useState<Filter[]>([]);
+  const [groupBy, setGroupBy] = useState<string | null>(null);
+  const [aggregations, setAggregations] = useState<Aggregation[]>([]);
+  
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSuggestions, setAiSuggestions] = useState<{ suggestedRules: string[], explanation: string } | null>(null);
+  const [aiDataChars, setAiDataChars] = useState('');
+  const [aiUserGoals, setAiUserGoals] = useState('');
+
+  const { toast } = useToast();
+
+  const handleDataImport = async (file: File | null, url?: string) => {
+    try {
+      let fileContent: string;
+      let fileType: 'csv' | 'json';
+
+      if (file) {
+        fileContent = await file.text();
+        fileType = file.name.endsWith('.csv') ? 'csv' : 'json';
+      } else if (url) {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`Failed to fetch from URL: ${response.statusText}`);
+        const contentType = response.headers.get('content-type');
+        fileContent = await response.text();
+        fileType = contentType?.includes('json') ? 'json' : 'csv';
+      } else {
+        return;
+      }
+      
+      const parsedData = parseData(fileContent, fileType);
+      if (parsedData.length === 0) throw new Error('No data found or file is empty.');
+      
+      setRawData(parsedData);
+      const firstRow = parsedData[0];
+      const newColumns = Object.keys(firstRow).map(key => ({
+        name: key,
+        type: typeof firstRow[key] === 'number' ? 'number' : 'string'
+      }));
+      setColumns(newColumns);
+      toast({ title: 'Success', description: 'Data imported successfully.' });
+    } catch (error) {
+      console.error(error);
+      const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
+      toast({ variant: 'destructive', title: 'Import Failed', description: errorMessage });
+    }
+  };
+
+  const addFilter = () => {
+    setFilters([...filters, { id: crypto.randomUUID(), column: '', operator: '=', value: '' }]);
+  };
+
+  const updateFilter = (id: string, newFilter: Partial<Filter>) => {
+    setFilters(filters.map(f => f.id === id ? { ...f, ...newFilter } : f));
+  };
+  
+  const removeFilter = (id: string) => {
+    setFilters(filters.filter(f => f.id !== id));
+  };
+
+  const addAggregation = () => {
+    setAggregations([...aggregations, { id: crypto.randomUUID(), metricColumn: '', method: 'SUM' }]);
+  }
+
+  const updateAggregation = (id: string, newAgg: Partial<Aggregation>) => {
+    setAggregations(aggregations.map(a => a.id === id ? {...a, ...newAgg} : a));
+  }
+
+  const removeAggregation = (id: string) => {
+    setAggregations(aggregations.filter(a => a.id !== id));
+  }
+
+  const processedData = useMemo(() => {
+    if (rawData.length === 0) return [];
+
+    let filtered = rawData.filter(row => {
+      return filters.every(filter => {
+        if (!filter.column || !filter.operator) return true;
+        const rowValue = row[filter.column];
+        const filterValue = columns.find(c => c.name === filter.column)?.type === 'number' ? Number(filter.value) : filter.value;
+        switch (filter.operator) {
+          case '=': return rowValue == filterValue;
+          case '!=': return rowValue != filterValue;
+          case '>': return rowValue > filterValue;
+          case '<': return rowValue < filterValue;
+          case '>=': return rowValue >= filterValue;
+          case '<=': return rowValue <= filterValue;
+          default: return true;
+        }
+      });
+    });
+
+    if (!groupBy || aggregations.length === 0) {
+      return filtered;
+    }
+
+    const groups: Record<string, Row[]> = filtered.reduce((acc, row) => {
+      const key = row[groupBy];
+      if (!acc[key]) {
+        acc[key] = [];
+      }
+      acc[key].push(row);
+      return acc;
+    }, {});
+
+    return Object.entries(groups).map(([key, groupRows]) => {
+      const aggregatedRow: Row = { [groupBy]: key };
+      
+      aggregations.forEach(({ metricColumn, method }) => {
+        if (!metricColumn) return;
+        const newColName = `${method.toLowerCase()}_${metricColumn}`;
+        const values = groupRows.map(r => r[metricColumn]).filter(v => typeof v === 'number') as number[];
+        
+        if (method === 'COUNT') {
+          aggregatedRow[newColName] = groupRows.length;
+        } else if (values.length > 0) {
+          if (method === 'SUM') {
+            aggregatedRow[newColName] = values.reduce((a, b) => a + b, 0);
+          } else if (method === 'AVERAGE') {
+            aggregatedRow[newColName] = values.reduce((a, b) => a + b, 0) / values.length;
+          }
+        } else {
+          aggregatedRow[newColName] = 0;
+        }
+      });
+      
+      return aggregatedRow;
+    });
+
+  }, [rawData, filters, groupBy, aggregations, columns]);
+  
+  const handleGetAiSuggestions = async () => {
+    if (!aiDataChars || !aiUserGoals) {
+      toast({ variant: 'destructive', title: 'Input missing', description: 'Please describe your data and goals.'});
+      return;
+    }
+    setAiLoading(true);
+    setAiSuggestions(null);
+    try {
+      const result = await suggestAggregationRules({
+        dataCharacteristics: aiDataChars,
+        userGoals: aiUserGoals,
+      });
+      setAiSuggestions(result);
+    } catch (error) {
+      console.error(error);
+      toast({ variant: 'destructive', title: 'AI Error', description: 'Could not get suggestions.' });
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  const numericColumns = useMemo(() => columns.filter(c => c.type === 'number').map(c => c.name), [columns]);
+  const categoricalColumns = useMemo(() => columns.filter(c => c.type === 'string').map(c => c.name), [columns]);
+
+  const DataImportDialog = () => {
+    const [url, setUrl] = useState('');
+    const [file, setFile] = useState<File | null>(null);
+
+    return (
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Import Data</DialogTitle>
+          <DialogDescription>
+            Upload a CSV/JSON file or provide a URL to an API endpoint.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 py-4">
+          <div className="grid gap-2">
+            <Label htmlFor="file-upload">Upload File</Label>
+            <Input id="file-upload" type="file" accept=".csv,.json" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-grow border-t" />
+            <span className="text-xs text-muted-foreground">OR</span>
+            <div className="flex-grow border-t" />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="url-input">Import from URL</Label>
+            <Input id="url-input" placeholder="https://api.example.com/data" value={url} onChange={(e) => setUrl(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => handleDataImport(file, url)}>Import</Button>
+        </DialogFooter>
+      </DialogContent>
+    );
+  };
+  
+  return (
+    <SidebarProvider>
+      <Sidebar variant="sidebar" collapsible="icon">
+        <SidebarHeader className="p-4">
+          <div className="flex items-center gap-3">
+            <DataLensLogo className="size-8 text-primary" />
+            <h1 className="text-xl font-semibold group-data-[collapsible=icon]:hidden">
+              DataLens
+            </h1>
+          </div>
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button className="w-full" variant="outline"><Upload className="mr-2" /> Import Data</Button>
+              </DialogTrigger>
+              <DataImportDialog />
+            </Dialog>
+          </SidebarGroup>
+
+          {rawData.length > 0 && (
+            <>
+              <SidebarSeparator />
+              <SidebarGroup>
+                <SidebarGroupLabel className="flex items-center gap-2">
+                  <Filter />
+                  Filtering
+                </SidebarGroupLabel>
+                <div className="flex flex-col gap-2">
+                  {filters.map((filter, index) => (
+                    <Card key={filter.id} className="relative p-2">
+                      <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeFilter(filter.id)}><X className="h-4 w-4" /></Button>
+                      <div className="grid gap-2 text-sm">
+                        <Select value={filter.column} onValueChange={(v) => updateFilter(filter.id, { column: v })}>
+                          <SelectTrigger><SelectValue placeholder="Column" /></SelectTrigger>
+                          <SelectContent>{columns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
+                        </Select>
+                        <div className="flex gap-2">
+                           <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, { operator: v })}>
+                            <SelectTrigger className="w-1/3"><SelectValue /></SelectTrigger>
+                            <SelectContent>{filterOperators.map(op => <SelectItem key={op} value={op}>{op}</SelectItem>)}</SelectContent>
+                          </Select>
+                          <Input placeholder="Value" value={filter.value} onChange={(e) => updateFilter(filter.id, { value: e.target.value })} />
+                        </div>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addFilter}><Plus className="mr-2 h-4 w-4"/> Add Filter</Button>
+              </SidebarGroup>
+
+              <SidebarSeparator />
+              <SidebarGroup>
+                <SidebarGroupLabel className="flex items-center gap-2"><Sigma /> Aggregation</SidebarGroupLabel>
+                <div className="grid gap-2">
+                  <Label>Group By</Label>
+                  <Select value={groupBy ?? ''} onValueChange={v => setGroupBy(v)}>
+                    <SelectTrigger><SelectValue placeholder="Select column" /></SelectTrigger>
+                    <SelectContent>{categoricalColumns.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col gap-2 mt-2">
+                  {aggregations.map((agg, index) => (
+                     <Card key={agg.id} className="relative p-2">
+                        <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeAggregation(agg.id)}><X className="h-4 w-4" /></Button>
+                        <div className="grid gap-2 text-sm">
+                          <Select value={agg.method} onValueChange={(v) => updateAggregation(agg.id, { method: v as any })}>
+                            <SelectTrigger><SelectValue placeholder="Method" /></SelectTrigger>
+                            <SelectContent>{aggregationMethods.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
+                          </Select>
+                          <Select value={agg.metricColumn} onValueChange={(v) => updateAggregation(agg.id, { metricColumn: v })}>
+                            <SelectTrigger><SelectValue placeholder="On Column" /></SelectTrigger>
+                            <SelectContent>{numericColumns.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </div>
+                     </Card>
+                  ))}
+                </div>
+                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addAggregation} disabled={!groupBy}><Plus className="mr-2 h-4 w-4"/> Add Aggregation</Button>
+              </SidebarGroup>
+            </>
+          )}
+
+        </SidebarContent>
+        <SidebarHeader className="mt-auto">
+          <SidebarSeparator />
+          <Dialog open={isAiModalOpen} onOpenChange={setIsAiModalOpen}>
+            <DialogTrigger asChild>
+              <Button variant="outline" className="w-full"><Sparkles className="mr-2 text-primary" /> AI Suggestions</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[425px]">
+              <DialogHeader>
+                <DialogTitle>AI Rule Recommendations</DialogTitle>
+                <DialogDescription>Get suggestions for aggregations based on your data and goals.</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4 py-4">
+                <Textarea placeholder="Describe your data characteristics (e.g., 'sales data with product category, price, and date columns')" value={aiDataChars} onChange={(e) => setAiDataChars(e.target.value)} />
+                <Textarea placeholder="Describe your analysis goals (e.g., 'I want to see total sales per category per month')" value={aiUserGoals} onChange={(e) => setAiUserGoals(e.target.value)} />
+              </div>
+              {aiLoading && <p>Getting suggestions...</p>}
+              {aiSuggestions && (
+                <Card>
+                  <CardHeader><CardTitle>Suggestions</CardTitle></CardHeader>
+                  <CardContent>
+                    <p className="text-sm text-muted-foreground mb-2">{aiSuggestions.explanation}</p>
+                    <ul className="list-disc pl-5 space-y-1">
+                      {aiSuggestions.suggestedRules.map((rule, i) => <li key={i}>{rule}</li>)}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
+              <DialogFooter>
+                <Button onClick={handleGetAiSuggestions} disabled={aiLoading}>Get Suggestions</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </SidebarHeader>
+      </Sidebar>
+      <SidebarInset>
+        <header className="flex items-center justify-between p-4 border-b">
+          <div className="flex items-center gap-4">
+            <SidebarTrigger className="md:hidden" />
+            <h2 className="text-2xl font-bold">Dashboard</h2>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => exportData(processedData, 'csv')} disabled={processedData.length === 0}><FileText className="mr-2" /> Export CSV</Button>
+            <Button variant="outline" onClick={() => exportData(processedData, 'json')} disabled={processedData.length === 0}><FileJson className="mr-2" /> Export JSON</Button>
+          </div>
+        </header>
+        <main className="p-4 flex-grow">
+          {rawData.length === 0 ? (
+            <Card className="h-full flex items-center justify-center">
+              <div className="text-center">
+                <Upload className="mx-auto h-12 w-12 text-muted-foreground" />
+                <h3 className="mt-4 text-lg font-medium">No Data Imported</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Get started by importing a dataset.
+                </p>
+              </div>
+            </Card>
+          ) : (
+            <Tabs defaultValue="table" className="h-full flex flex-col">
+              <TabsList>
+                <TabsTrigger value="table"><Table className="mr-2"/> Table View</TabsTrigger>
+                <TabsTrigger value="chart"><BarChart2 className="mr-2"/> Chart View</TabsTrigger>
+              </TabsList>
+              <TabsContent value="table" className="flex-grow mt-4">
+                <DataTable data={processedData} />
+              </TabsContent>
+              <TabsContent value="chart" className="flex-grow mt-4">
+                <DataChart data={processedData} />
+              </TabsContent>
+            </Tabs>
+          )}
+        </main>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}
