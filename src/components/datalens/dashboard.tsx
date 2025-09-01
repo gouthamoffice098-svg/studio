@@ -61,6 +61,7 @@ import {
   ExternalLink,
   Database,
   Type,
+  Settings2,
 } from 'lucide-react';
 import { DataLensLogo } from '@/components/icons';
 import { parseData, exportData } from '@/lib/data-utils';
@@ -68,6 +69,11 @@ import { DataTable } from './data-table';
 import { DataChart } from './data-chart';
 import { suggestAggregationRules } from '@/ai/flows/suggest-aggregation-rules';
 import { Badge } from '../ui/badge';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '../ui/collapsible';
 
 type Row = Record<string, any>;
 type DataSet = {
@@ -176,6 +182,12 @@ export function Dashboard() {
 
   const removeAggregation = (id: string) => {
     setAggregations(aggregations.filter(a => a.id !== id));
+  }
+  
+  const resetAnalysis = () => {
+    setFilters([]);
+    setGroupBy(null);
+    setAggregations([]);
   }
 
   const processedData = useMemo(() => {
@@ -333,6 +345,116 @@ export function Dashboard() {
     );
   };
   
+  const AnalysisPanel = () => (
+    <Card>
+      <CardHeader>
+        <CardTitle>Analysis Controls</CardTitle>
+        <CardDescription>Define filters and aggregations to process your data.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6">
+        <Collapsible>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Filter className="h-5 w-5" />
+              <h4 className="text-lg font-semibold">Filtering</h4>
+            </div>
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm">
+                <Settings2 className="h-4 w-4 mr-2" />
+                Configure
+              </Button>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent className="mt-4">
+             <div className="flex flex-col gap-2">
+                  {filters.map((filter) => (
+                    <Card key={filter.id} className="relative p-3 bg-muted/50">
+                      <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeFilter(filter.id)}><X className="h-4 w-4" /></Button>
+                      <div className="grid grid-cols-3 gap-2 text-sm">
+                        <Select value={filter.column} onValueChange={(v) => updateFilter(filter.id, { column: v })}>
+                          <SelectTrigger><SelectValue placeholder="Column" /></SelectTrigger>
+                          <SelectContent>{columns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
+                        </Select>
+                        <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, { operator: v as any })}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>{filterOperators.map(op => <SelectItem key={op} value={op}>{op}</SelectItem>)}</SelectContent>
+                        </Select>
+                        <Input placeholder="Value" value={filter.value} onChange={(e) => updateFilter(filter.id, { value: e.target.value })} />
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addFilter}><Plus className="mr-2 h-4 w-4"/> Add Filter</Button>
+          </CollapsibleContent>
+        </Collapsible>
+        
+        <Separator />
+
+        <Collapsible>
+           <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sigma className="h-5 w-5" />
+              <h4 className="text-lg font-semibold">Aggregation</h4>
+            </div>
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm">
+                <Settings2 className="h-4 w-4 mr-2" />
+                Configure
+              </Button>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent className="mt-4">
+              <div className="grid gap-4">
+                <div className="grid gap-2">
+                  <Label>Group By</Label>
+                  <Select value={groupBy ?? ''} onValueChange={v => setGroupBy(v)}>
+                    <SelectTrigger><SelectValue placeholder="Select column for grouping" /></SelectTrigger>
+                    <SelectContent>{categoricalColumns.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+
+                {groupBy && (
+                  <>
+                    <div className="flex flex-col gap-2 mt-2">
+                      {aggregations.map((agg) => {
+                        const availableMethods =
+                          columns.find(c => c.name === agg.metricColumn)?.type === 'number'
+                            ? aggregationMethods
+                            : (['COUNT', 'MODE'] as const);
+
+                        return (
+                         <Card key={agg.id} className="relative p-3 bg-muted/50">
+                            <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeAggregation(agg.id)}><X className="h-4 w-4" /></Button>
+                            <div className="grid grid-cols-2 gap-2 text-sm">
+                              <Select value={agg.method} onValueChange={(v) => updateAggregation(agg.id, { method: v as any })}>
+                                <SelectTrigger><SelectValue placeholder="Method" /></SelectTrigger>
+                                <SelectContent>{availableMethods.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
+                              </Select>
+                              <Select value={agg.metricColumn} onValueChange={(v) => updateAggregation(agg.id, { metricColumn: v })}>
+                                <SelectTrigger><SelectValue placeholder="On Column" /></SelectTrigger>
+                                <SelectContent>
+                                  { (agg.method === 'COUNT' || agg.method === 'MODE' ? allColumns : numericColumns).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>) }
+                                </SelectContent>
+                              </Select>
+                            </div>
+                         </Card>
+                        )
+                      })}
+                    </div>
+                    <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addAggregation}><Plus className="mr-2 h-4 w-4"/> Add Aggregation</Button>
+                  </>
+                )}
+              </div>
+          </CollapsibleContent>
+        </Collapsible>
+        
+      </CardContent>
+      <CardContent>
+          <Button variant="outline" size="sm" onClick={resetAnalysis}>Reset Analysis</Button>
+      </CardContent>
+    </Card>
+  );
+
   return (
     <SidebarProvider>
       <Sidebar variant="sidebar" collapsible="icon">
@@ -388,69 +510,6 @@ export function Dashboard() {
                     </div>
                   ))}
                 </div>
-              </SidebarGroup>
-
-              <SidebarSeparator />
-              <SidebarGroup>
-                <SidebarGroupLabel className="flex items-center gap-2">
-                  <Filter />
-                  Filtering
-                </SidebarGroupLabel>
-                <div className="flex flex-col gap-2">
-                  {filters.map((filter) => (
-                    <Card key={filter.id} className="relative p-2">
-                      <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeFilter(filter.id)}><X className="h-4 w-4" /></Button>
-                      <div className="grid gap-2 text-sm">
-                        <Select value={filter.column} onValueChange={(v) => updateFilter(filter.id, { column: v })}>
-                          <SelectTrigger><SelectValue placeholder="Column" /></SelectTrigger>
-                          <SelectContent>{columns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
-                        </Select>
-                        <div className="flex gap-2">
-                           <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, { operator: v as any })}>
-                            <SelectTrigger className="w-1/3"><SelectValue /></SelectTrigger>
-                            <SelectContent>{filterOperators.map(op => <SelectItem key={op} value={op}>{op}</SelectItem>)}</SelectContent>
-                          </Select>
-                          <Input placeholder="Value" value={filter.value} onChange={(e) => updateFilter(filter.id, { value: e.target.value })} />
-                        </div>
-                      </div>
-                    </Card>
-                  ))}
-                </div>
-                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addFilter}><Plus className="mr-2 h-4 w-4"/> Add Filter</Button>
-              </SidebarGroup>
-
-              <SidebarSeparator />
-              <SidebarGroup>
-                <SidebarGroupLabel className="flex items-center gap-2"><Sigma /> Aggregation</SidebarGroupLabel>
-                <div className="grid gap-2">
-                  <Label>Group By</Label>
-                  <Select value={groupBy ?? ''} onValueChange={v => setGroupBy(v)}>
-                    <SelectTrigger><SelectValue placeholder="Select column" /></SelectTrigger>
-                    <SelectContent>{categoricalColumns.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-                <div className="flex flex-col gap-2 mt-2">
-                  {aggregations.map((agg) => (
-                     <Card key={agg.id} className="relative p-2">
-                        <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeAggregation(agg.id)}><X className="h-4 w-4" /></Button>
-                        <div className="grid gap-2 text-sm">
-                          <Select value={agg.method} onValueChange={(v) => updateAggregation(agg.id, { method: v as any })}>
-                            <SelectTrigger><SelectValue placeholder="Method" /></SelectTrigger>
-                            <SelectContent>{aggregationMethods.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
-                          </Select>
-                          <Select value={agg.metricColumn} onValueChange={(v) => updateAggregation(agg.id, { metricColumn: v })}>
-                            <SelectTrigger><SelectValue placeholder="On Column" /></SelectTrigger>
-                            <SelectContent>
-                              {
-                                (agg.method === 'MODE' ? allColumns : numericColumns).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)
-                              }
-                              </SelectContent>
-                          </Select>
-                        </div>
-                     </Card>
-                  ))}
-                </div>
-                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={addAggregation} disabled={!groupBy}><Plus className="mr-2 h-4 w-4"/> Add Aggregation</Button>
               </SidebarGroup>
             </>
           )}
@@ -529,18 +588,25 @@ export function Dashboard() {
               </div>
             </Card>
           ) : (
-            <Tabs defaultValue="table" className="h-full flex flex-col">
-              <TabsList>
-                <TabsTrigger value="table"><Table className="mr-2"/> Table View</TabsTrigger>
-                <TabsTrigger value="chart"><BarChart2 className="mr-2"/> Chart View</TabsTrigger>
-              </TabsList>
-              <TabsContent value="table" className="flex-grow mt-4">
-                <DataTable data={processedData} />
-              </TabsContent>
-              <TabsContent value="chart" className="flex-grow mt-4">
-                <DataChart data={processedData} />
-              </TabsContent>
-            </Tabs>
+            <div className="grid md:grid-cols-3 gap-4 h-full">
+              <div className="md:col-span-1">
+                <AnalysisPanel />
+              </div>
+              <div className="md:col-span-2">
+                <Tabs defaultValue="table" className="h-full flex flex-col">
+                  <TabsList>
+                    <TabsTrigger value="table"><Table className="mr-2"/> Table View</TabsTrigger>
+                    <TabsTrigger value="chart"><BarChart2 className="mr-2"/> Chart View</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="table" className="flex-grow mt-4">
+                    <DataTable data={processedData} />
+                  </TabsContent>
+                  <TabsContent value="chart" className="flex-grow mt-4">
+                    <DataChart data={processedData} />
+                  </TabsContent>
+                </Tabs>
+              </div>
+            </div>
           )}
         </main>
       </SidebarInset>
