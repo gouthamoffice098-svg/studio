@@ -59,6 +59,7 @@ import {
   Table,
   BarChart2,
   ExternalLink,
+  Database,
 } from 'lucide-react';
 import { DataLensLogo } from '@/components/icons';
 import { parseData, exportData } from '@/lib/data-utils';
@@ -67,16 +68,20 @@ import { DataChart } from './data-chart';
 import { suggestAggregationRules } from '@/ai/flows/suggest-aggregation-rules';
 
 type Row = Record<string, any>;
-type DataSet = Row[];
+type DataSet = {
+  id: string;
+  name: string;
+  data: Row[];
+};
 type Filter = { id: string; column: string; operator: string; value: any };
-type Aggregation = { id:string; metricColumn: string; method: 'SUM' | 'AVERAGE' | 'COUNT' };
+type Aggregation = { id:string; metricColumn: string; method: 'SUM' | 'AVERAGE' | 'COUNT' | 'MEDIAN' | 'MODE' };
 
-const aggregationMethods = ['SUM', 'AVERAGE', 'COUNT'] as const;
+const aggregationMethods = ['SUM', 'AVERAGE', 'COUNT', 'MEDIAN', 'MODE'] as const;
 const filterOperators = ['=', '!=', '>', '<', '>=', '<='] as const;
 
 export function Dashboard() {
-  const [rawData, setRawData] = useState<DataSet>([]);
-  const [columns, setColumns] = useState<{ name: string; type: 'string' | 'number' }[]>([]);
+  const [datasets, setDatasets] = useState<DataSet[]>([]);
+  const [activeDatasetId, setActiveDatasetId] = useState<string | null>(null);
   
   const [filters, setFilters] = useState<Filter[]>([]);
   const [groupBy, setGroupBy] = useState<string | null>(null);
@@ -89,16 +94,35 @@ export function Dashboard() {
   const [aiUserGoals, setAiUserGoals] = useState('');
 
   const { toast } = useToast();
+  
+  const activeDataset = useMemo(() => {
+    return datasets.find(d => d.id === activeDatasetId);
+  }, [datasets, activeDatasetId]);
+  
+  const rawData = useMemo(() => activeDataset?.data ?? [], [activeDataset]);
+
+  const columns = useMemo(() => {
+    if (!rawData || rawData.length === 0) return [];
+    const firstRow = rawData[0];
+    return Object.keys(firstRow).map(key => ({
+      name: key,
+      type: typeof firstRow[key] === 'number' ? 'number' : 'string'
+    }));
+  }, [rawData]);
+
 
   const handleDataImport = async (file: File | null, url?: string) => {
     try {
       let fileContent: string;
       let fileType: 'csv' | 'json';
+      let fileName: string;
 
       if (file) {
+        fileName = file.name;
         fileContent = await file.text();
         fileType = file.name.endsWith('.csv') ? 'csv' : 'json';
       } else if (url) {
+        fileName = url.split('/').pop() || 'imported_data';
         const response = await fetch(url);
         if (!response.ok) throw new Error(`Failed to fetch from URL: ${response.statusText}`);
         const contentType = response.headers.get('content-type');
@@ -111,13 +135,15 @@ export function Dashboard() {
       const parsedData = parseData(fileContent, fileType);
       if (parsedData.length === 0) throw new Error('No data found or file is empty.');
       
-      setRawData(parsedData);
-      const firstRow = parsedData[0];
-      const newColumns = Object.keys(firstRow).map(key => ({
-        name: key,
-        type: typeof firstRow[key] === 'number' ? 'number' : 'string'
-      }));
-      setColumns(newColumns);
+      const newDataset: DataSet = {
+        id: crypto.randomUUID(),
+        name: fileName,
+        data: parsedData,
+      };
+
+      setDatasets(prev => [...prev, newDataset]);
+      setActiveDatasetId(newDataset.id);
+
       toast({ title: 'Success', description: 'Data imported successfully.' });
     } catch (error) {
       console.error(error);
@@ -189,18 +215,55 @@ export function Dashboard() {
       aggregations.forEach(({ metricColumn, method }) => {
         if (!metricColumn) return;
         const newColName = `${method.toLowerCase()}_${metricColumn}`;
-        const values = groupRows.map(r => r[metricColumn]).filter(v => typeof v === 'number') as number[];
+        const values = groupRows.map(r => r[metricColumn]).filter(v => v !== null && v !== undefined);
+        const numericValues = values.filter(v => typeof v === 'number') as number[];
         
         if (method === 'COUNT') {
           aggregatedRow[newColName] = groupRows.length;
-        } else if (values.length > 0) {
+        } else if (numericValues.length > 0) {
           if (method === 'SUM') {
-            aggregatedRow[newColName] = values.reduce((a, b) => a + b, 0);
+            aggregatedRow[newColName] = numericValues.reduce((a, b) => a + b, 0);
           } else if (method === 'AVERAGE') {
-            aggregatedRow[newColName] = values.reduce((a, b) => a + b, 0) / values.length;
+            aggregatedRow[newColName] = numericValues.reduce((a, b) => a + b, 0) / numericValues.length;
+          } else if (method === 'MEDIAN') {
+            const sorted = [...numericValues].sort((a,b) => a - b);
+            const mid = Math.floor(sorted.length / 2);
+            aggregatedRow[newColName] = sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+          } else if (method === 'MODE') {
+             const modeMap: Record<string, number> = {};
+             let maxCount = 0;
+             let modes: any[] = [];
+             for (const val of values) {
+               const valKey = String(val);
+               modeMap[valKey] = (modeMap[valKey] || 0) + 1;
+               if (modeMap[valKey] > maxCount) {
+                 maxCount = modeMap[valKey];
+                 modes = [val];
+               } else if (modeMap[valKey] === maxCount) {
+                 modes.push(val);
+               }
+             }
+             aggregatedRow[newColName] = modes.length === values.length ? 'No mode' : modes.join(', ');
           }
         } else {
-          aggregatedRow[newColName] = 0;
+           if (method === 'MODE') {
+            const modeMap: Record<string, number> = {};
+            let maxCount = 0;
+            let modes: any[] = [];
+            for (const val of values) {
+              const valKey = String(val);
+              modeMap[valKey] = (modeMap[valKey] || 0) + 1;
+              if (modeMap[valKey] > maxCount) {
+                maxCount = modeMap[valKey];
+                modes = [val];
+              } else if (modeMap[valKey] === maxCount) {
+                modes.push(val);
+              }
+            }
+            aggregatedRow[newColName] = modes.length === values.length ? 'No mode' : modes.join(', ');
+          } else {
+            aggregatedRow[newColName] = 0;
+          }
         }
       });
       
@@ -231,6 +294,7 @@ export function Dashboard() {
   }
 
   const numericColumns = useMemo(() => columns.filter(c => c.type === 'number').map(c => c.name), [columns]);
+  const allColumns = useMemo(() => columns.map(c => c.name), [columns]);
   const categoricalColumns = useMemo(() => columns.filter(c => c.type === 'string').map(c => c.name), [columns]);
 
   const DataImportDialog = () => {
@@ -288,7 +352,25 @@ export function Dashboard() {
             </Dialog>
           </SidebarGroup>
 
-          {rawData.length > 0 && (
+          {datasets.length > 0 && (
+            <>
+            <SidebarSeparator />
+            <SidebarGroup>
+                <SidebarGroupLabel className="flex items-center gap-2">
+                  <Database />
+                  Datasets
+                </SidebarGroupLabel>
+                <Select value={activeDatasetId ?? ''} onValueChange={id => setActiveDatasetId(id)}>
+                  <SelectTrigger><SelectValue placeholder="Select dataset" /></SelectTrigger>
+                  <SelectContent>
+                    {datasets.map(d => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+            </SidebarGroup>
+            </>
+          )}
+
+          {activeDataset && (
             <>
               <SidebarSeparator />
               <SidebarGroup>
@@ -297,7 +379,7 @@ export function Dashboard() {
                   Filtering
                 </SidebarGroupLabel>
                 <div className="flex flex-col gap-2">
-                  {filters.map((filter, index) => (
+                  {filters.map((filter) => (
                     <Card key={filter.id} className="relative p-2">
                       <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeFilter(filter.id)}><X className="h-4 w-4" /></Button>
                       <div className="grid gap-2 text-sm">
@@ -306,7 +388,7 @@ export function Dashboard() {
                           <SelectContent>{columns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
                         </Select>
                         <div className="flex gap-2">
-                           <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, { operator: v })}>
+                           <Select value={filter.operator} onValueChange={(v) => updateFilter(filter.id, { operator: v as any })}>
                             <SelectTrigger className="w-1/3"><SelectValue /></SelectTrigger>
                             <SelectContent>{filterOperators.map(op => <SelectItem key={op} value={op}>{op}</SelectItem>)}</SelectContent>
                           </Select>
@@ -330,7 +412,7 @@ export function Dashboard() {
                   </Select>
                 </div>
                 <div className="flex flex-col gap-2 mt-2">
-                  {aggregations.map((agg, index) => (
+                  {aggregations.map((agg) => (
                      <Card key={agg.id} className="relative p-2">
                         <Button variant="ghost" size="icon" className="absolute top-1 right-1 h-6 w-6" onClick={() => removeAggregation(agg.id)}><X className="h-4 w-4" /></Button>
                         <div className="grid gap-2 text-sm">
@@ -340,7 +422,11 @@ export function Dashboard() {
                           </Select>
                           <Select value={agg.metricColumn} onValueChange={(v) => updateAggregation(agg.id, { metricColumn: v })}>
                             <SelectTrigger><SelectValue placeholder="On Column" /></SelectTrigger>
-                            <SelectContent>{numericColumns.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                            <SelectContent>
+                              {
+                                (agg.method === 'MODE' ? allColumns : numericColumns).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)
+                              }
+                              </SelectContent>
                           </Select>
                         </div>
                      </Card>
@@ -398,13 +484,29 @@ export function Dashboard() {
           </div>
         </header>
         <main className="p-4 flex-grow">
-          {rawData.length === 0 ? (
+          {datasets.length === 0 ? (
             <Card className="h-full flex items-center justify-center">
               <div className="text-center">
                 <Upload className="mx-auto h-12 w-12 text-muted-foreground" />
                 <h3 className="mt-4 text-lg font-medium">No Data Imported</h3>
                 <p className="mt-1 text-sm text-muted-foreground">
                   Get started by importing a dataset.
+                </p>
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <Button className="mt-4"><Upload className="mr-2" /> Import Data</Button>
+                  </DialogTrigger>
+                  <DataImportDialog />
+                </Dialog>
+              </div>
+            </Card>
+          ) : !activeDataset ? (
+             <Card className="h-full flex items-center justify-center">
+              <div className="text-center">
+                <Database className="mx-auto h-12 w-12 text-muted-foreground" />
+                <h3 className="mt-4 text-lg font-medium">No Dataset Selected</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Please select a dataset from the sidebar to view its data.
                 </p>
               </div>
             </Card>
@@ -427,3 +529,5 @@ export function Dashboard() {
     </SidebarProvider>
   );
 }
+
+    
