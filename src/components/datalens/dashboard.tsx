@@ -60,12 +60,14 @@ import {
   BarChart2,
   ExternalLink,
   Database,
+  Type,
 } from 'lucide-react';
 import { DataLensLogo } from '@/components/icons';
 import { parseData, exportData } from '@/lib/data-utils';
 import { DataTable } from './data-table';
 import { DataChart } from './data-chart';
 import { suggestAggregationRules } from '@/ai/flows/suggest-aggregation-rules';
+import { Badge } from '../ui/badge';
 
 type Row = Record<string, any>;
 type DataSet = {
@@ -375,6 +377,22 @@ export function Dashboard() {
               <SidebarSeparator />
               <SidebarGroup>
                 <SidebarGroupLabel className="flex items-center gap-2">
+                  <Type />
+                  Data Schema
+                </SidebarGroupLabel>
+                <div className="flex flex-col gap-1 text-sm mt-2">
+                  {columns.map(col => (
+                    <div key={col.name} className="flex justify-between items-center bg-muted/50 p-2 rounded-md group-data-[collapsible=icon]:hidden">
+                      <span className="font-mono text-xs">{col.name}</span>
+                      <Badge variant="secondary">{col.type}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </SidebarGroup>
+
+              <SidebarSeparator />
+              <SidebarGroup>
+                <SidebarGroupLabel className="flex items-center gap-2">
                   <Filter />
                   Filtering
                 </SidebarGroupLabel>
@@ -529,5 +547,3 @@ export function Dashboard() {
     </SidebarProvider>
   );
 }
-
-    
