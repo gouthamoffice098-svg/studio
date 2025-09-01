@@ -74,6 +74,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '../ui/collapsible';
+import { Separator } from '../ui/separator';
 
 type Row = Record<string, any>;
 type DataSet = {
