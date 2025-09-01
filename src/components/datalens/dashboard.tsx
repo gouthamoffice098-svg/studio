@@ -346,14 +346,18 @@ export function Dashboard() {
     );
   };
   
-  const AnalysisPanel = () => (
+  const AnalysisPanel = () => {
+    const [isFilteringOpen, setFilteringOpen] = useState(true);
+    const [isAggregationOpen, setAggregationOpen] = useState(true);
+
+    return (
     <Card>
       <CardHeader>
         <CardTitle>Analysis Controls</CardTitle>
         <CardDescription>Define filters and aggregations to process your data.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-6">
-        <Collapsible>
+        <Collapsible open={isFilteringOpen} onOpenChange={setFilteringOpen}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Filter className="h-5 w-5" />
@@ -362,7 +366,7 @@ export function Dashboard() {
             <CollapsibleTrigger asChild>
               <Button variant="ghost" size="sm">
                 <Settings2 className="h-4 w-4 mr-2" />
-                Configure
+                {isFilteringOpen ? 'Hide' : 'Configure'}
               </Button>
             </CollapsibleTrigger>
           </div>
@@ -391,7 +395,7 @@ export function Dashboard() {
         
         <Separator />
 
-        <Collapsible>
+        <Collapsible open={isAggregationOpen} onOpenChange={setAggregationOpen}>
            <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sigma className="h-5 w-5" />
@@ -400,7 +404,7 @@ export function Dashboard() {
             <CollapsibleTrigger asChild>
               <Button variant="ghost" size="sm">
                 <Settings2 className="h-4 w-4 mr-2" />
-                Configure
+                {isAggregationOpen ? 'Hide' : 'Configure'}
               </Button>
             </CollapsibleTrigger>
           </div>
@@ -454,7 +458,7 @@ export function Dashboard() {
           <Button variant="outline" size="sm" onClick={resetAnalysis}>Reset Analysis</Button>
       </CardContent>
     </Card>
-  );
+  )};
 
   return (
     <SidebarProvider>
